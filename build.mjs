@@ -1,10 +1,12 @@
 // Fetches the RSS feeds in feeds.json and writes public/news.json for the static page.
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 
 const UA = 'Mozilla/5.0 (compatible; StraightFeed/1.0; RSS reader)';
 const PER_TOPIC = 30;        // stories kept per topic
 const OG_LOOKUPS = 60;       // max article pages fetched to find a missing photo
 const cfg = JSON.parse(await readFile(new URL('./feeds.json', import.meta.url)));
+const localCfg = JSON.parse(await readFile(new URL('./local-feeds.json', import.meta.url)));
+const LOCAL_PER_STATE = 24, LOCAL_MAX_AGE_DAYS = 10;
 
 const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', mdash: '—', ndash: '–', hellip: '…' };
 const decode = s => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
@@ -117,19 +119,34 @@ await pool(cfg.feeds, 8, async feed => {
   } catch (e) { failed.push(`${feed.source} (${feed.topic}): ${e.message}`); }
 });
 
-const topics = cfg.topics.map(t => {
+function freshest(items, maxAgeDays) {
   const seen = new Set(); const fresh = [];
-  for (const it of byTopic.get(t.id).sort((a, b) => b.ts - a.ts)) {
+  for (const it of items.sort((a, b) => b.ts - a.ts)) {
     const key = it.t.toLowerCase().replace(/[^a-z0-9]+/g, '');
     if (seen.has(it.l) || seen.has(key)) continue;
-    if (it.ts && (now - it.ts > t.maxAgeDays * 864e5 || it.ts - now > 36e5)) continue;
+    if (it.ts && (now - it.ts > maxAgeDays * 864e5 || it.ts - now > 36e5)) continue;
     seen.add(it.l); seen.add(key); fresh.push(it);
   }
-  return { id: t.id, title: t.title, stories: arrange(fresh).slice(0, PER_TOPIC) };
+  return fresh;
+}
+const topics = cfg.topics.map(t => ({ id: t.id, title: t.title, stories: arrange(freshest(byTopic.get(t.id), t.maxAgeDays)).slice(0, PER_TOPIC) }));
+
+// Local news: one file per state, loaded by the page for the reader's saved location.
+const localJobs = Object.entries(localCfg).flatMap(([state, list]) => list.map(([source, url]) => ({ state, source, url })));
+const byState = new Map(Object.keys(localCfg).map(s => [s, []]));
+const fetched = new Map();   // some outlets serve two states; fetch each feed once
+await pool(localJobs, 10, async job => {
+  try {
+    if (!fetched.has(job.url)) fetched.set(job.url, get(job.url).then(xml => parse(xml, job)));
+    const items = await fetched.get(job.url);
+    if (!items.length) throw new Error('no items');
+    byState.get(job.state).push(...items.map(x => ({ ...x })));
+  } catch (e) { failed.push(`${job.source} (local ${job.state}): ${e.message}`); }
 });
+const locals = [...byState].map(([state, items]) => ({ state, stories: arrange(freshest(items, LOCAL_MAX_AGE_DAYS)).slice(0, LOCAL_PER_STATE) }));
 
 // Photos: when a feed gives none, read the article's own share image.
-const need = topics.flatMap(t => t.stories.slice(0, 12)).filter(s => !s.i).slice(0, OG_LOOKUPS);
+const need = [...topics.flatMap(t => t.stories.slice(0, 12)).filter(s => !s.i).slice(0, OG_LOOKUPS), ...locals.flatMap(l => l.stories.slice(0, 5)).filter(s => !s.i).slice(0, 120)];
 await pool(need, 8, async s => {
   try {
     const head = await get(s.l, 8000, 250000);
@@ -140,8 +157,12 @@ await pool(need, 8, async s => {
 });
 
 const total = topics.reduce((n, t) => n + t.stories.length, 0);
-console.log(`${total} stories, ${cfg.feeds.length - failed.length}/${cfg.feeds.length} feeds ok`);
+const nFeeds = cfg.feeds.length + localJobs.length;
+console.log(`${total} stories, ${nFeeds - failed.length}/${nFeeds} feeds ok`);
 for (const t of topics) console.log(`  ${t.id}: ${t.stories.length} stories, ${t.stories.filter(s => s.i).length} with photo, ${t.stories.filter(s => s.rel?.length).length} multi-source`);
+console.log('  local: ' + locals.map(l => `${l.state} ${l.stories.length}`).join(', '));
 if (failed.length) console.log('Failed feeds:\n  ' + failed.join('\n  '));
 if (total < 20) { console.error('Too few stories; keeping the previous build.'); process.exit(1); }
 await writeFile(new URL('./public/news.json', import.meta.url), JSON.stringify({ generated: now, topics }));
+await mkdir(new URL('./public/local/', import.meta.url), { recursive: true });
+for (const l of locals) await writeFile(new URL(`./public/local/${l.state}.json`, import.meta.url), JSON.stringify({ generated: now, state: l.state, stories: l.stories }));

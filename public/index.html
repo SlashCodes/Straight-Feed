@@ -76,6 +76,7 @@ a:hover > .ttl, a:hover .ttl, a.ttl:hover { text-decoration: underline; }
 .side .row .ph { width: 76px; height: 76px; }
 .side .row .ttl { font-size: 0.97rem; }
 .side .desc { -webkit-line-clamp: 2; }
+#sidecards .card > .where + .row, #sidecards .card > .where + .stats { border-top: 1px solid var(--line); margin-top: 10px; }
 .card > :nth-child(2) { border-top: 1px solid var(--line); }
 
 .links { display: flex; flex-direction: column; }
@@ -204,8 +205,7 @@ function renderHome() {
   const top = card("Top stories", "top");
   for (const s of take("top", 7)) top.appendChild(s.rel && s.rel.length ? cluster(s) : row(s));
   main.appendChild(top);
-  side.appendChild(waterCard());
-  const local = card("Local news", "local"); for (const s of take("local", 6)) local.appendChild(row(s)); side.appendChild(local);
+  side.appendChild(sideCards());
   const more = card("Check the coverage"), list = el("div", "links");
   for (const [n, k, u] of LINKS) { const a = link("", u); a.appendChild(el("b", "", n)); a.appendChild(el("span", "", k)); list.appendChild(a); }
   more.appendChild(list); side.appendChild(more);
@@ -232,7 +232,7 @@ const dayTime = local => { const d = clock(local); return d ? d.toLocaleString(u
 
 async function loadWater() {
   if (!W.loc) return;
-  W.state = "loading"; waterChanged();
+  W.state = "loading"; sideChanged();
   const { lat, lon } = W.loc, q = "latitude=" + lat + "&longitude=" + lon;
   const [wx, sea, alerts, st] = await Promise.allSettled([
     getJSON("https://api.open-meteo.com/v1/forecast?" + q + "&current=temperature_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,pressure_msl,weather_code&hourly=pressure_msl&daily=sunrise,sunset,wind_speed_10m_max,wind_gusts_10m_max,temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&past_hours=3&forecast_hours=1&forecast_days=3&wind_speed_unit=mph&temperature_unit=fahrenheit&timezone=auto"),
@@ -240,7 +240,7 @@ async function loadWater() {
     getJSON("https://api.weather.gov/alerts/active?point=" + lat + "," + lon),
     STATIONS ? Promise.resolve(STATIONS) : getJSON("tide-stations.json")
   ]);
-  if (wx.status !== "fulfilled" || !wx.value.current) { W.state = "error"; waterChanged(); return; }
+  if (wx.status !== "fulfilled" || !wx.value.current) { W.state = "error"; sideChanged(); return; }
   if (st.status === "fulfilled") STATIONS = st.value;
   let tide = null;
   if (STATIONS) {
@@ -257,30 +257,30 @@ async function loadWater() {
   }
   const s = sea.status === "fulfilled" ? sea.value.current : null;
   W.data = { wx: wx.value, sea: s && s.wave_height != null ? s : null, alerts: alerts.status === "fulfilled" ? (alerts.value.features || []).map(f => f.properties).filter(Boolean).slice(0, 4) : [], tide };
-  W.state = "ready"; waterChanged();
+  W.state = "ready"; sideChanged();
 }
-function setLoc(lat, lon, name) {
-  W.loc = { lat: +(+lat).toFixed(2), lon: +(+lon).toFixed(2), name }; W.results = null; W.msg = "";
+function setLoc(lat, lon, name, state) {
+  W.loc = { lat: +(+lat).toFixed(2), lon: +(+lon).toFixed(2), name, state: state || "", checked: 1 }; W.results = null; W.msg = "";
   try { localStorage.setItem("rh-loc", JSON.stringify(W.loc)); } catch (e) {}
-  loadWater();
+  loadWater(); loadLocal();
 }
 function useMyLocation() {
-  if (!navigator.geolocation) { W.msg = "This browser can't share a location. Search for a town instead."; waterChanged(); return; }
-  W.msg = "Finding you…"; waterChanged();
+  if (!navigator.geolocation) { W.msg = "This browser can't share a location. Search for a town instead."; sideChanged(); return; }
+  W.msg = "Finding you…"; sideChanged();
   navigator.geolocation.getCurrentPosition(async pos => {
-    const la = pos.coords.latitude, lo = pos.coords.longitude; let name = "Your location";
-    try { const r = (await getJSON("https://api.weather.gov/points/" + la.toFixed(3) + "," + lo.toFixed(3))).properties.relativeLocation.properties; name = r.city + ", " + r.state; } catch (e) {}
-    setLoc(la, lo, name);
-  }, () => { W.msg = "Location wasn't shared. Search for a town instead."; waterChanged(); }, { timeout: 10000, maximumAge: 36e5 });
+    const la = pos.coords.latitude, lo = pos.coords.longitude; let name = "Your location", state = "";
+    try { const r = (await getJSON("https://api.weather.gov/points/" + la.toFixed(3) + "," + lo.toFixed(3))).properties.relativeLocation.properties; name = r.city + ", " + r.state; state = r.state; } catch (e) {}
+    setLoc(la, lo, name, state);
+  }, () => { W.msg = "Location wasn't shared. Search for a town instead."; sideChanged(); }, { timeout: 10000, maximumAge: 36e5 });
 }
 async function searchPlace(text) {
   if (!text.trim()) return;
   try {
     const r = await getJSON("https://geocoding-api.open-meteo.com/v1/search?count=5&language=en&format=json&name=" + encodeURIComponent(text.trim()));
-    W.results = (r.results || []).map(x => ({ lat: x.latitude, lon: x.longitude, name: x.name + (x.admin1 ? ", " + x.admin1 : "") + (x.country_code && x.country_code !== "US" ? ", " + x.country_code : "") }));
+    W.results = (r.results || []).map(x => ({ lat: x.latitude, lon: x.longitude, state: x.country_code === "US" ? stateCode(x.admin1) : "", name: x.name + (x.admin1 ? ", " + x.admin1 : "") + (x.country_code && x.country_code !== "US" ? ", " + x.country_code : "") }));
     W.msg = W.results.length ? "Pick a place:" : "No match. Try a town name or ZIP code.";
   } catch (e) { W.results = null; W.msg = "Search isn't responding. Try again in a minute."; }
-  waterChanged();
+  sideChanged();
 }
 function picker() {
   const box = el("div", "picker");
@@ -289,16 +289,59 @@ function picker() {
   const go = el("button", "btn", "Search"); go.type = "submit"; f.appendChild(inp); f.appendChild(go);
   f.addEventListener("submit", e => { e.preventDefault(); searchPlace(inp.value); }); box.appendChild(f);
   if (W.msg) box.appendChild(el("div", "msg", W.msg));
-  if (W.results && W.results.length) { const hits = el("div", "hits"); for (const r of W.results) { const b = el("button", "btn", r.name); b.type = "button"; b.addEventListener("click", () => setLoc(r.lat, r.lon, r.name)); hits.appendChild(b); } box.appendChild(hits); }
+  if (W.results && W.results.length) { const hits = el("div", "hits"); for (const r of W.results) { const b = el("button", "btn", r.name); b.type = "button"; b.addEventListener("click", () => setLoc(r.lat, r.lon, r.name, r.state)); hits.appendChild(b); } box.appendChild(hits); }
   return box;
 }
 function stat(label, value, sub) { const s = el("div", "stat"); s.appendChild(el("span", "", label)); s.appendChild(el("b", "", value)); if (sub) s.appendChild(el("small", "", sub)); return s; }
 function windStats(c) { return [stat("Wind", num(c.wind_speed_10m) + " mph", "from the " + compass(c.wind_direction_10m)), stat("Gusts", num(c.wind_gusts_10m) + " mph")]; }
-// Home shows a summary card; swap just that card when conditions arrive so the headlines and photos stay put.
-function waterChanged() { if (location.hash === "#water") render(); else { const old = $("watercard"); if (old) old.replaceWith(waterCard()); } }
+// Home shows summary cards; swap just those when location data arrives so the headlines and photos stay put.
+function sideChanged() { if (location.hash === "#water" || location.hash === "#local") render(); else { const old = $("sidecards"); if (old) old.replaceWith(sideCards()); } }
+function sideCards() {
+  const box = el("div", "col"); box.id = "sidecards";
+  if (!W.loc) { const c = card("Near you"); c.appendChild(el("p", "where", "Set your location for local news plus wind, waves, tides and fishing conditions.")); c.appendChild(picker()); box.appendChild(c); }
+  else { box.appendChild(waterCard()); box.appendChild(localCard()); }
+  return box;
+}
+
+// ---------- Local news: the reader's state, with stories naming their town first ----------
+const STATES = { AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware", DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming" };
+const stateCode = name => Object.keys(STATES).find(k => STATES[k] === name) || "";
+const LOCAL = { state: "", stories: [], status: "idle" };
+async function loadLocal() {
+  if (!W.loc) return;
+  if (!W.loc.state && !W.loc.checked) {   // older saved locations have no state yet
+    try { W.loc.state = (await getJSON("https://api.weather.gov/points/" + W.loc.lat + "," + W.loc.lon)).properties.relativeLocation.properties.state || ""; } catch (e) {}
+    W.loc.checked = 1; try { localStorage.setItem("rh-loc", JSON.stringify(W.loc)); } catch (e) {}
+  }
+  const st = W.loc.state;
+  if (!STATES[st]) { LOCAL.state = ""; LOCAL.stories = []; LOCAL.status = "none"; sideChanged(); return; }
+  LOCAL.status = "loading"; sideChanged();
+  try {
+    const d = await fetch("local/" + st + ".json", { cache: "no-store" }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+    const town = (W.loc.name || "").split(",")[0].trim().toLowerCase();
+    const near = x => town.length > 2 && (x.t + " " + x.d).toLowerCase().includes(town);
+    LOCAL.stories = d.stories.filter(near).concat(d.stories.filter(x => !near(x))); LOCAL.state = st; LOCAL.status = "ready";
+  } catch (e) { LOCAL.stories = []; LOCAL.status = "error"; }
+  sideChanged();
+}
+function localNote() { return LOCAL.status === "none" ? "Local news covers U.S. states for now. Search for a U.S. town to see it." : LOCAL.status === "error" ? "Local news isn't available right now." : LOCAL.status === "ready" && !LOCAL.stories.length ? "No recent local stories." : LOCAL.status !== "ready" ? "Loading local news…" : ""; }
+function localCard() {
+  const c = card("Local news", "local");
+  c.appendChild(el("p", "where", STATES[W.loc.state] ? W.loc.name + " · " + STATES[W.loc.state] + " outlets" : W.loc.name));
+  const note = localNote(); if (note) { c.appendChild(el("p", "where", note)); return c; }
+  for (const s of LOCAL.stories.slice(0, 6)) c.appendChild(row(s));
+  return c;
+}
+function renderLocal() {
+  const wrap = el("div", "col"), where = card(W.loc ? W.loc.name : "Where are you?");
+  where.appendChild(el("p", "where", W.loc ? "Change location:" : "Share your location or search for a town to see news from outlets in your state."));
+  where.appendChild(picker()); wrap.appendChild(where);
+  if (!W.loc) return wrap;
+  const note = localNote(); wrap.appendChild(note ? el("p", "note", note) : renderTiles(LOCAL.stories));
+  return wrap;
+}
 function waterCard() {
-  const c = card("On the water", "water"); c.id = "watercard";
-  if (!W.loc) { c.appendChild(el("p", "where", "Wind, waves, tides and fishing conditions for where you are.")); c.appendChild(picker()); return c; }
+  const c = card("On the water", "water");
   c.appendChild(el("p", "where", W.loc.name));
   if (W.state === "loading" || W.state === "idle") { c.appendChild(el("p", "where", "Loading conditions…")); return c; }
   if (W.state === "error") { c.appendChild(el("p", "where", "Conditions aren't available right now.")); return c; }
@@ -369,18 +412,20 @@ function renderTiles(stories) {
 }
 function render() {
   if (!DATA) return;
-  const id = location.hash.slice(1), cur = id === "water" || topic(id) ? id : "home", q = filter.value.trim().toLowerCase();
+  const id = location.hash.slice(1), cur = id === "water" || id === "local" || topic(id) ? id : "home", q = filter.value.trim().toLowerCase();
   tabs.querySelectorAll("a").forEach(a => a.setAttribute("aria-current", !q && a.dataset.id === cur));
   view.textContent = "";
   const day = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   const upd = "Updated " + ago(DATA.generated).toLowerCase();
   if (q) {
     const seen = new Set(), hits = [];
-    for (const t of DATA.topics) for (const s of t.stories) if (!seen.has(s.l) && (s.t + " " + s.d + " " + s.s).toLowerCase().includes(q)) { seen.add(s.l); hits.push(s); }
+    for (const t of DATA.topics.concat([{ stories: LOCAL.stories }])) for (const s of t.stories) if (!seen.has(s.l) && (s.t + " " + s.d + " " + s.s).toLowerCase().includes(q)) { seen.add(s.l); hits.push(s); }
     $("heading").textContent = "Search results"; $("sub").textContent = hits.length + (hits.length === 1 ? " story" : " stories") + " matching “" + filter.value.trim() + "”";
     view.appendChild(renderTiles(hits.sort((a, b) => b.ts - a.ts)));
   } else if (cur === "home") {
     $("heading").textContent = "Your briefing"; $("sub").textContent = day + " · " + upd; view.appendChild(renderHome());
+  } else if (cur === "local") {
+    $("heading").textContent = "Local news"; $("sub").textContent = W.loc && STATES[W.loc.state] ? STATES[W.loc.state] + " outlets · stories naming " + W.loc.name.split(",")[0] + " come first" : "News from outlets in your state"; view.appendChild(renderLocal());
   } else if (cur === "water") {
     $("heading").textContent = "On the water"; $("sub").textContent = W.loc ? "Conditions for " + W.loc.name : "Fishing, surfing and boating conditions for where you are"; view.appendChild(renderWater());
   } else {
@@ -392,9 +437,9 @@ window.addEventListener("hashchange", () => { filter.value = ""; render(); windo
 
 fetch("news.json", { cache: "no-store" }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => {
   DATA = d;
-  const list = [{ id: "home", title: "Home" }].concat(d.topics.filter(t => t.id !== "top")); list.splice(4, 0, { id: "water", title: "On the water" });
+  const list = [{ id: "home", title: "Home" }].concat(d.topics.filter(t => t.id !== "top")); list.splice(3, 0, { id: "local", title: "Local" }, { id: "water", title: "On the water" });
   for (const t of list) { const a = el("a", "", t.title); a.href = "#" + t.id; a.dataset.id = t.id; tabs.appendChild(a); }
-  render(); loadWater();
+  render(); loadWater(); loadLocal();
 }).catch(() => { view.textContent = ""; view.appendChild(el("p", "note", "Couldn't load the headlines. Refresh in a minute.")); });
 </script>
 </body>

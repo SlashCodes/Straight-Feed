@@ -1,4 +1,5 @@
 public/news.json
+public/local/
 node_modules/
 *.png
 straight-feed.zip
