@@ -159,7 +159,7 @@ const $ = id => document.getElementById(id);
 const view = $("view"), tabs = $("tabs"), filter = $("filter");
 
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
-function link(cls, href) { const a = el("a", cls); if (/^https:\/\//.test(href)) a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; return a; }
+function link(cls, href, outlet) { const a = el("a", cls); if (/^https:\/\//.test(href)) a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; if (outlet) a.dataset.outlet = outlet; return a; }
 function ago(ts) {
   if (!ts) return "";
   const m = Math.max(1, Math.round((Date.now() - ts) / 60000));
@@ -177,17 +177,17 @@ function photo(url, title) {
 
 function cluster(s) {
   const box = el("article", "cluster");
-  const head = link("ttl", s.l); head.textContent = s.t; box.appendChild(head);
+  const head = link("ttl", s.l, s.s); head.textContent = s.t; box.appendChild(head);
   const split = el("div", "split");
-  const lead = link("lead", s.l); const p = photo(s.i); if (p) lead.appendChild(p);
+  const lead = link("lead", s.l, s.s); const p = photo(s.i); if (p) lead.appendChild(p);
   lead.appendChild(src(s.s)); if (s.d) lead.appendChild(el("span", "desc", s.d)); lead.appendChild(el("span", "when", ago(s.ts)));
   split.appendChild(lead);
   const takes = el("div", "takes");
-  for (const r of s.rel) { const a = link("", r.l); a.appendChild(src(r.s)); a.appendChild(el("span", "ttl", r.t)); a.appendChild(el("span", "when", ago(r.ts))); takes.appendChild(a); }
+  for (const r of s.rel) { const a = link("", r.l, r.s); a.appendChild(src(r.s)); a.appendChild(el("span", "ttl", r.t)); a.appendChild(el("span", "when", ago(r.ts))); takes.appendChild(a); }
   split.appendChild(takes); box.appendChild(split); return box;
 }
 function row(s) {
-  const a = link("row", s.l), txt = el("span", "txt");
+  const a = link("row", s.l, s.s), txt = el("span", "txt");
   txt.appendChild(src(s.s)); txt.appendChild(el("span", "ttl", s.t));
   if (s.d) txt.appendChild(el("span", "desc", s.d));
   txt.appendChild(el("span", "when", ago(s.ts) + (s.rel && s.rel.length ? " · also " + s.rel.map(r => r.s).join(", ") : "")));
@@ -195,12 +195,12 @@ function row(s) {
 }
 function tile(s) {
   const box = el("article", "tile");
-  const p = photo(s.i); if (p) { const a = link("", s.l); a.appendChild(p); a.tabIndex = -1; box.appendChild(a); }
+  const p = photo(s.i); if (p) { const a = link("", s.l, s.s); a.appendChild(p); a.tabIndex = -1; box.appendChild(a); }
   const body = el("div", "body"); body.appendChild(src(s.s));
-  const t = link("ttl", s.l); t.textContent = s.t; body.appendChild(t);
+  const t = link("ttl", s.l, s.s); t.textContent = s.t; body.appendChild(t);
   if (s.d) body.appendChild(el("span", "desc", s.d));
   body.appendChild(el("span", "when", ago(s.ts)));
-  if (s.rel && s.rel.length) { const more = el("div", "more"); for (const r of s.rel) { const a = link("", r.l); a.appendChild(el("b", "", r.s + ": ")); a.appendChild(document.createTextNode(r.t)); more.appendChild(a); } body.appendChild(more); }
+  if (s.rel && s.rel.length) { const more = el("div", "more"); for (const r of s.rel) { const a = link("", r.l, r.s); a.appendChild(el("b", "", r.s + ": ")); a.appendChild(document.createTextNode(r.t)); more.appendChild(a); } body.appendChild(more); }
   box.appendChild(body); return box;
 }
 function card(title, hash) { const c = el("section", "card"), h = el("h2"); if (hash) { const a = el("a", "", title); a.href = "#" + hash; h.appendChild(a); } else h.textContent = title; c.appendChild(h); return c; }
@@ -214,7 +214,7 @@ function renderHome() {
   main.appendChild(top);
   side.appendChild(sideCards());
   const more = card("Check the coverage"), list = el("div", "links");
-  for (const [n, k, u] of LINKS) { const a = link("", u); a.appendChild(el("b", "", n)); a.appendChild(el("span", "", k)); list.appendChild(a); }
+  for (const [n, k, u] of LINKS) { const a = link("", u, n); a.appendChild(el("b", "", n)); a.appendChild(el("span", "", k)); list.appendChild(a); }
   more.appendChild(list); side.appendChild(more);
   for (const id of HOME_SECTIONS) { const t = topic(id); if (!t) continue; const items = take(id, 4); if (!items.length) continue; const c = card(t.title, id); for (const s of items) c.appendChild(row(s)); main.appendChild(c); }
   layout.appendChild(main); layout.appendChild(side); return layout;
@@ -501,7 +501,7 @@ function renderWeather() {
   for (const x of d.week) { const r = el("div"); r.appendChild(el("b", "", x.label)); r.appendChild(el("span", "", x.text)); wl.appendChild(r); }
   wk.appendChild(wl); grid.appendChild(wk);
 
-  if (d.radar && /^[A-Z0-9]{4}$/.test(d.radar)) { const r = card("Radar"), a = link("radar", "https://radar.weather.gov/station/" + d.radar + "/standard"), img = new Image();
+  if (d.radar && /^[A-Z0-9]{4}$/.test(d.radar)) { const r = card("Radar"), a = link("radar", "https://radar.weather.gov/station/" + d.radar + "/standard", "National Weather Service"), img = new Image();
     img.alt = "National Weather Service radar loop for the " + W.loc.name + " area"; img.loading = "lazy"; img.onerror = () => r.remove(); img.src = "https://radar.weather.gov/ridge/standard/" + d.radar + "_loop.gif";
     a.appendChild(img); r.appendChild(a); r.appendChild(el("p", "where", "National Weather Service radar, station " + d.radar + ". Select the image for the full map.")); grid.appendChild(r); }
   wrap.appendChild(grid); wrap.appendChild(el("p", "where", d.credit));
@@ -600,14 +600,36 @@ function render() {
     $("heading").textContent = topic(cur).title; $("sub").textContent = day + " · " + upd; view.appendChild(renderTiles(topic(cur).stories));
   }
 }
+
+// ---------- Analytics (Umami): page views per section and clicks out to each outlet ----------
+// No cookies and no personal data; a reader's location is never sent. Stays off until a website ID is set.
+const UMAMI = { id: "", src: "https://cloud.umami.is/script.js", domains: "reelheadlines.com,www.reelheadlines.com" };
+const section = () => { const id = location.hash.slice(1); return ["water", "local", "weather"].includes(id) || (DATA && topic(id)) ? id : "home"; };
+let umamiReady = false; const umamiQueue = [];
+function track(fn) { if (!UMAMI.id) return; if (umamiReady && window.umami) { try { fn(window.umami); } catch (e) {} } else umamiQueue.push(fn); }
+function trackView() { const s = section(); track(u => u.track(p => Object.assign({}, p, { url: s === "home" ? "/" : "/" + s, title: "Reel Headlines" + (s === "home" ? "" : " · " + s) }))); }
+if (UMAMI.id) {
+  const sc = document.createElement("script");
+  sc.defer = true; sc.src = UMAMI.src; sc.dataset.websiteId = UMAMI.id; sc.dataset.domains = UMAMI.domains; sc.dataset.autoTrack = "false"; sc.dataset.doNotTrack = "true";
+  sc.onload = () => { umamiReady = true; for (const fn of umamiQueue.splice(0)) { try { fn(window.umami); } catch (e) {} } };
+  document.head.appendChild(sc);
+}
+function outbound(e) {
+  if (e.type === "auxclick" && e.button !== 1) return;
+  const a = e.target.closest && e.target.closest("a[href^='https://']");
+  if (!a || a.host === location.host) return;
+  track(u => u.track("Outbound click", { outlet: a.dataset.outlet || a.hostname.replace(/^www\./, ""), section: filter.value.trim() ? "search" : section(), url: a.href.slice(0, 300) }));
+}
+document.addEventListener("click", outbound); document.addEventListener("auxclick", outbound);
+
 filter.addEventListener("input", render);
-window.addEventListener("hashchange", () => { filter.value = ""; render(); window.scrollTo(0, 0); });
+window.addEventListener("hashchange", () => { filter.value = ""; render(); window.scrollTo(0, 0); trackView(); });
 
 fetch("news.json", { cache: "no-store" }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => {
   DATA = d;
   const list = [{ id: "home", title: "Home" }].concat(d.topics.filter(t => t.id !== "top")); list.splice(3, 0, { id: "local", title: "Local" }, { id: "weather", title: "Weather" }, { id: "water", title: "On the water" });
   for (const t of list) { const a = el("a", "", t.title); a.href = "#" + t.id; a.dataset.id = t.id; tabs.appendChild(a); }
-  render(); loadWater(); loadLocal();
+  render(); trackView(); loadWater(); loadLocal();
 }).catch(() => { view.textContent = ""; view.appendChild(el("p", "note", "Couldn't load the headlines. Refresh in a minute.")); });
 </script>
 </body>
