@@ -1,5 +1,6 @@
 public/news.json
 public/local/
+public/buoys.json
 node_modules/
 *.png
 straight-feed.zip

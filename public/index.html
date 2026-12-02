@@ -97,6 +97,13 @@ a:hover > .ttl, a:hover .ttl, a.ttl:hover { text-decoration: underline; }
 .note { color: var(--muted); padding: 30px 0; }
 /* On the water */
 .wgrid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); align-items: start; }
+.wgrid .wide { grid-column: 1 / -1; }
+.hours { display: flex; gap: 6px; overflow-x: auto; padding: 14px 0 10px; }
+.hour { flex: none; width: 84px; display: flex; flex-direction: column; gap: 3px; text-align: center; color: var(--muted); font-size: 0.78rem; }
+.hour b { font: 600 1.15rem var(--display); color: var(--fg); }
+.hour .sky { min-height: 2.3em; color: var(--fg); }
+.radar { display: block; padding: 12px 0 0; }
+.radar img { display: block; width: 100%; height: auto; border-radius: 10px; background: var(--chip); }
 .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 14px 16px; padding: 14px 0; }
 .stat b { display: block; font: 600 1.2rem/1.2 var(--display); }
 .stat span { color: var(--muted); font-size: 0.78rem; }
@@ -133,7 +140,7 @@ footer { color: var(--muted); font-size: 0.82rem; margin-top: 28px; max-width: 7
   <main>
     <div class="brief"><h1 id="heading">Your briefing</h1><p id="sub"></p></div>
     <div id="view"><p class="note">Loading headlines…</p></div>
-    <footer>Headlines, summaries and photos come straight from each outlet's public feed and link to the original story. Stories several outlets are covering are grouped so you can compare how each one words it. No outlet is free of bias. Water conditions come from Open-Meteo, NOAA tide predictions and National Weather Service alerts; check official marine forecasts before heading out.</footer>
+    <footer>Headlines, summaries and photos come straight from each outlet's public feed and link to the original story. Stories several outlets are covering are grouped so you can compare how each one words it. No outlet is free of bias.</footer>
   </main>
 </div>
 <script>
@@ -230,34 +237,115 @@ function clock(local) { const m = /(\d+)-(\d+)-(\d+)[T ](\d+):(\d+)/.exec(local 
 const hhmm = local => { const d = clock(local); return d ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "–"; };
 const dayTime = local => { const d = clock(local); return d ? d.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }) : "–"; };
 
+// Weather source. "open-meteo" is free for non-commercial sites only. Switch this to "gov" (U.S. National Weather
+// Service and NOAA: public data, U.S. only) before the site carries ads. Preview it any time by adding ?weather=gov.
+const WEATHER_SOURCE = "open-meteo";
+const SOURCE = new URLSearchParams(location.search).get("weather") === "gov" ? "gov" : WEATHER_SOURCE;
+let BUOYS = null, PLACES = null, ZIPS = null;
+const trendWord = diff => diff > 1 ? "Rising" : diff < -1 ? "Falling" : "Steady";   // diff in hPa over about 3 hours
+function sunTimes(lat, lon, ymd) {   // sunrise and sunset (ms) for a local date "YYYY-MM-DD"
+  const [y, m, d] = ymd.split("-").map(Number), rad = Math.PI / 180;
+  const js = Date.UTC(y, m - 1, d, 12) / 864e5 + 2440587.5 - 2451545 + 0.0008 - lon / 360;
+  const M = ((357.5291 + 0.98560028 * js) % 360 + 360) % 360, C = 1.9148 * Math.sin(M * rad) + 0.02 * Math.sin(2 * M * rad) + 0.0003 * Math.sin(3 * M * rad);
+  const Lm = (M + C + 180 + 102.9372) % 360, jt = 2451545 + js + 0.0053 * Math.sin(M * rad) - 0.0069 * Math.sin(2 * Lm * rad);
+  const dec = Math.asin(Math.sin(Lm * rad) * Math.sin(23.44 * rad)), cw = (Math.sin(-0.833 * rad) - Math.sin(lat * rad) * Math.sin(dec)) / (Math.cos(lat * rad) * Math.cos(dec));
+  if (cw < -1 || cw > 1) return null;
+  const w = Math.acos(cw) / rad / 360, ms = j => (j - 2440587.5) * 864e5;
+  return [ms(jt - w), ms(jt + w)];
+}
+async function srcOpenMeteo(loc) {
+  const q = "latitude=" + loc.lat + "&longitude=" + loc.lon;
+  const [wx, sea] = await Promise.allSettled([
+    getJSON("https://api.open-meteo.com/v1/forecast?" + q + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,cloud_cover,visibility,uv_index,wind_speed_10m,wind_gusts_10m,wind_direction_10m,pressure_msl,weather_code&hourly=pressure_msl,temperature_2m,weather_code,precipitation_probability,wind_speed_10m&daily=sunrise,sunset,wind_speed_10m_max,wind_gusts_10m_max,temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&past_hours=3&forecast_hours=24&forecast_days=7&wind_speed_unit=mph&temperature_unit=fahrenheit&timezone=auto"),
+    getJSON("https://marine-api.open-meteo.com/v1/marine?" + q + "&current=wave_height,wave_direction,wave_period,swell_wave_height,swell_wave_period,swell_wave_direction,sea_surface_temperature&length_unit=imperial&timezone=auto")
+  ]);
+  if (wx.status !== "fulfilled" || !wx.value.current) throw new Error("no conditions");
+  const c = wx.value.current, dy = wx.value.daily, hr = wx.value.hourly || {}, pr = hr.pressure_msl || [], s = sea.status === "fulfilled" ? sea.value.current : null;
+  const i0 = Math.max(0, (hr.time || []).findIndex(t => t >= c.time.slice(0, 13))), hourly = [];
+  for (let i = i0; i < Math.min((hr.time || []).length, i0 + 24); i++) hourly.push({ label: clock(hr.time[i]).toLocaleTimeString(undefined, { hour: "numeric" }), temp: hr.temperature_2m[i], sky: SKY[hr.weather_code[i]] || "", rain: hr.precipitation_probability[i], wind: hr.wind_speed_10m[i] });
+  const dayName = (t, i) => i === 0 ? "Today" : clock(t + "T12:00").toLocaleDateString(undefined, { weekday: "long" });
+  return {
+    now: c.time, temp: c.temperature_2m, wind: c.wind_speed_10m, gust: c.wind_gusts_10m, windDir: c.wind_direction_10m, sky: SKY[c.weather_code] || "",
+    pressureIn: c.pressure_msl * 0.02953, trend: trendWord(i0 > 0 ? pr[i0] - pr[0] : 0), sunrise: hhmm(dy.sunrise[0]), sunset: hhmm(dy.sunset[0]),
+    hi: dy.temperature_2m_max[0], lo: dy.temperature_2m_min[0], windMax: dy.wind_speed_10m_max[0], gustMax: dy.wind_gusts_10m_max[0], rain: dy.precipitation_probability_max[0], peakLabel: "Today's peak", rainLabel: "today",
+    feels: c.apparent_temperature, humidity: c.relative_humidity_2m, dew: c.dew_point_2m, cloud: c.cloud_cover, visMi: c.visibility != null ? c.visibility / 1609.34 : null, uv: c.uv_index, hourly,
+    week: dy.time.map((t, i) => ({ label: dayName(t, i), text: (SKY[dy.weather_code[i]] || "") + " · " + num(dy.temperature_2m_max[i]) + "° / " + num(dy.temperature_2m_min[i]) + "° · rain " + num(dy.precipitation_probability_max[i]) + "% · wind " + num(dy.wind_speed_10m_max[i]) + " mph" })),
+    days: dy.time.slice(0, 3).map((t, i) => ({ label: dayName(t, i), text: (SKY[dy.weather_code[i]] || "") + " · " + num(dy.temperature_2m_max[i]) + "°/" + num(dy.temperature_2m_min[i]) + "° · wind " + num(dy.wind_speed_10m_max[i]) + ", gusts " + num(dy.wind_gusts_10m_max[i]) + " mph · rain " + num(dy.precipitation_probability_max[i]) + "%" })),
+    sea: s && s.wave_height != null ? { wave: s.wave_height, period: s.wave_period, dir: s.wave_direction, swell: s.swell_wave_height, swellPeriod: s.swell_wave_period, swellDir: s.swell_wave_direction, waterF: s.sea_surface_temperature != null ? s.sea_surface_temperature * 9 / 5 + 32 : null } : null,
+    credit: "Conditions from Open-Meteo. Tides from NOAA. Alerts from the National Weather Service."
+  };
+}
+async function srcGov(loc) {
+  let pt;
+  try { pt = (await getJSON("https://api.weather.gov/points/" + loc.lat + "," + loc.lon)).properties; } catch (e) { throw new Error("Water conditions cover the United States only."); }
+  const tz = pt.timeZone, nowMs = Date.now();
+  const [grid, fc, sts, hrly] = await Promise.all([getJSON(pt.forecastGridData), getJSON(pt.forecast), getJSON(pt.observationStations), getJSON(pt.forecastHourly).catch(() => null)]);
+  const g = grid.properties;
+  const span = v => { const [t, dur] = v.validTime.split("/"), s = Date.parse(t), m = /P(?:(\d+)D)?T?(?:(\d+)H)?/.exec(dur) || []; return [s, s + ((+m[1] || 0) * 24 + (+m[2] || (m[1] ? 0 : 1))) * 36e5]; };
+  const at = k => { for (const v of (g[k] || {}).values || []) if (nowMs < span(v)[1]) return v.value; return null; };   // the reading covering now, else the next one
+  const localDay = ms => new Date(ms).toLocaleDateString("sv-SE", { timeZone: tz }), today = localDay(nowMs);
+  const maxToday = k => { let m = null; for (const v of (g[k] || {}).values || []) { const [s, e] = span(v); if (e > nowMs && s < nowMs + 864e5 && v.value != null) m = m == null ? v.value : Math.max(m, v.value); } return m; };   // peak over the next 24 hours
+  const pop = p => (p.probabilityOfPrecipitation || {}).value;
+  const mph = v => v == null ? null : v * 0.621371, f = v => v == null ? null : v * 9 / 5 + 32, ft = v => v == null ? null : v * 3.28084;
+  // Pressure and sky come from the nearest reporting station; the forecast grid has neither.
+  let pressureIn = null, trend = "", sky = "", obsTemp = null;
+  for (const st of (sts.features || []).slice(0, 2)) {
+    try {
+      const obs = (await getJSON("https://api.weather.gov/stations/" + st.properties.stationIdentifier + "/observations?limit=12")).features.map(x => x.properties);
+      const pr = obs.map(o => (o.barometricPressure || {}).value).filter(v => v != null);
+      if (!sky) sky = (obs.find(o => o.textDescription) || {}).textDescription || "";
+      if (obsTemp == null) obsTemp = ((obs.find(o => (o.temperature || {}).value != null) || {}).temperature || {}).value;
+      if (pr.length) { pressureIn = pr[0] * 0.0002953; trend = trendWord((pr[0] - pr[pr.length - 1]) / 100); break; }
+    } catch (e) {}
+  }
+  const periods = (fc.properties || {}).periods || [], sun = sunTimes(loc.lat, loc.lon, today);
+  const fmt = ms => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: tz });
+  let sea = at("waveHeight") != null ? { wave: ft(at("waveHeight")), period: at("wavePeriod"), dir: at("waveDirection"), swell: ft(at("primarySwellHeight")), swellPeriod: null, swellDir: at("primarySwellDirection"), waterF: null } : null, seaNote = "";
+  try {   // nearest NOAA buoy fills in water temperature, and waves where the forecast grid has none
+    BUOYS = BUOYS || await getJSON("buoys.json");
+    let best = null, bd = 1e9;
+    for (const b of BUOYS) { const d = miles(loc.lat, loc.lon, b[1], b[2]); if (d < bd && d <= 60) { bd = d; best = b; } }
+    if (best) {
+      if (!sea && best[3] != null) sea = { wave: ft(best[3]), period: best[4], dir: best[5], swell: null, swellPeriod: null, swellDir: null, waterF: null };
+      if (sea) { if (sea.dir == null) sea.dir = best[5]; if (best[6] != null) sea.waterF = f(best[6]); seaNote = "Includes readings from NOAA buoy " + best[0] + ", " + Math.round(bd) + " mi away."; }
+    }
+  } catch (e) {}
+  return {
+    now: new Date(nowMs).toLocaleString("sv-SE", { timeZone: tz }).replace(" ", "T").slice(0, 16),
+    temp: f(obsTemp != null ? obsTemp : at("temperature")), wind: mph(at("windSpeed")), gust: mph(at("windGust")), windDir: at("windDirection"), sky: sky || (periods[0] || {}).shortForecast || "",
+    pressureIn, trend, sunrise: sun ? fmt(sun[0]) : "–", sunset: sun ? fmt(sun[1]) : "–",
+    hi: f(at("maxTemperature")), lo: f(at("minTemperature")), windMax: mph(maxToday("windSpeed")), gustMax: mph(maxToday("windGust")), rain: maxToday("probabilityOfPrecipitation"), peakLabel: "Peak wind", rainLabel: "next 24 hours", radar: pt.radarStation || "",
+    feels: f(at("apparentTemperature")), humidity: at("relativeHumidity"), dew: f(at("dewpoint")), cloud: at("skyCover"), visMi: at("visibility") != null ? at("visibility") / 1609.34 : null, uv: null,
+    hourly: ((hrly && hrly.properties.periods) || []).slice(0, 24).map(p => ({ label: new Date(p.startTime).toLocaleTimeString(undefined, { hour: "numeric", timeZone: tz }), temp: p.temperature, sky: p.shortForecast, rain: pop(p), wind: parseInt(p.windSpeed, 10) })),
+    week: periods.map(p => ({ label: p.name, text: p.shortForecast + " · " + p.temperature + "°" + (pop(p) != null ? " · rain " + pop(p) + "%" : "") + " · wind " + (p.windDirection + " " + p.windSpeed).trim() })),
+    days: periods.slice(0, 6).map(p => ({ label: p.name, text: p.shortForecast + " · " + p.temperature + "° · wind " + p.windDirection + " " + p.windSpeed + ((p.probabilityOfPrecipitation || {}).value != null ? " · rain " + p.probabilityOfPrecipitation.value + "%" : "") })),
+    sea, seaNote, credit: "Conditions, forecasts and alerts from the National Weather Service. Tides and buoy readings from NOAA."
+  };
+}
 async function loadWater() {
   if (!W.loc) return;
-  W.state = "loading"; sideChanged();
-  const { lat, lon } = W.loc, q = "latitude=" + lat + "&longitude=" + lon;
-  const [wx, sea, alerts, st] = await Promise.allSettled([
-    getJSON("https://api.open-meteo.com/v1/forecast?" + q + "&current=temperature_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,pressure_msl,weather_code&hourly=pressure_msl&daily=sunrise,sunset,wind_speed_10m_max,wind_gusts_10m_max,temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&past_hours=3&forecast_hours=1&forecast_days=3&wind_speed_unit=mph&temperature_unit=fahrenheit&timezone=auto"),
-    getJSON("https://marine-api.open-meteo.com/v1/marine?" + q + "&current=wave_height,wave_direction,wave_period,swell_wave_height,swell_wave_period,swell_wave_direction,sea_surface_temperature&length_unit=imperial&timezone=auto"),
-    getJSON("https://api.weather.gov/alerts/active?point=" + lat + "," + lon),
-    STATIONS ? Promise.resolve(STATIONS) : getJSON("tide-stations.json")
-  ]);
-  if (wx.status !== "fulfilled" || !wx.value.current) { W.state = "error"; sideChanged(); return; }
+  const loc = W.loc; W.state = "loading"; W.err = ""; sideChanged();
+  let d;
+  try { d = await (SOURCE === "gov" ? srcGov(loc) : srcOpenMeteo(loc)); }
+  catch (e) { if (W.loc === loc) { W.state = "error"; W.err = /United States/.test(e.message) ? e.message : ""; sideChanged(); } return; }
+  const [alerts, st] = await Promise.allSettled([getJSON("https://api.weather.gov/alerts/active?point=" + loc.lat + "," + loc.lon), STATIONS ? Promise.resolve(STATIONS) : getJSON("tide-stations.json")]);
   if (st.status === "fulfilled") STATIONS = st.value;
-  let tide = null;
+  d.tide = null;
   if (STATIONS) {
     let best = null, bd = 1e9;
-    for (const s of STATIONS) { const d = miles(lat, lon, s[2], s[3]); if (d < bd) { bd = d; best = s; } }
+    for (const s of STATIONS) { const dist = miles(loc.lat, loc.lon, s[2], s[3]); if (dist < bd) { bd = dist; best = s; } }
     if (best && bd <= 60) {
       try {
-        const now = wx.value.current.time;
-        const t = await getJSON("https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=predictions&application=web&begin_date=" + now.slice(0, 10).replace(/-/g, "") + "&range=60&datum=MLLW&station=" + encodeURIComponent(best[0]) + "&time_zone=lst_ldt&units=english&interval=hilo&format=json");
-        const list = (t.predictions || []).filter(p => p.t.replace(" ", "T") >= now).slice(0, 6);
-        if (list.length) tide = { name: best[1], dist: Math.round(bd), list };
+        const t = await getJSON("https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=predictions&application=web&begin_date=" + d.now.slice(0, 10).replace(/-/g, "") + "&range=60&datum=MLLW&station=" + encodeURIComponent(best[0]) + "&time_zone=lst_ldt&units=english&interval=hilo&format=json");
+        const list = (t.predictions || []).filter(p => p.t.replace(" ", "T") >= d.now).slice(0, 6);
+        if (list.length) d.tide = { name: best[1], dist: Math.round(bd), list };
       } catch (e) {}
     }
   }
-  const s = sea.status === "fulfilled" ? sea.value.current : null;
-  W.data = { wx: wx.value, sea: s && s.wave_height != null ? s : null, alerts: alerts.status === "fulfilled" ? (alerts.value.features || []).map(f => f.properties).filter(Boolean).slice(0, 4) : [], tide };
-  W.state = "ready"; sideChanged();
+  if (d.radar === undefined) { try { d.radar = STATES[loc.state] ? (await getJSON("https://api.weather.gov/points/" + loc.lat + "," + loc.lon)).properties.radarStation || "" : ""; } catch (e) { d.radar = ""; } }
+  d.alerts = alerts.status === "fulfilled" ? (alerts.value.features || []).map(f => f.properties).filter(Boolean).slice(0, 4) : [];
+  if (W.loc !== loc) return;
+  W.data = d; W.state = "ready"; sideChanged();
 }
 function setLoc(lat, lon, name, state) {
   W.loc = { lat: +(+lat).toFixed(2), lon: +(+lon).toFixed(2), name, state: state || "", checked: 1 }; W.results = null; W.msg = "";
@@ -273,11 +361,33 @@ function useMyLocation() {
     setLoc(la, lo, name, state);
   }, () => { W.msg = "Location wasn't shared. Search for a town instead."; sideChanged(); }, { timeout: 10000, maximumAge: 36e5 });
 }
+async function findPlaces(text) {
+  const t = text.trim();
+  if (SOURCE !== "gov") {
+    const r = await getJSON("https://geocoding-api.open-meteo.com/v1/search?count=5&language=en&format=json&name=" + encodeURIComponent(t));
+    return (r.results || []).map(x => ({ lat: x.latitude, lon: x.longitude, state: x.country_code === "US" ? stateCode(x.admin1) : "", name: x.name + (x.admin1 ? ", " + x.admin1 : "") + (x.country_code && x.country_code !== "US" ? ", " + x.country_code : "") }));
+  }
+  // Government mode: U.S. towns and ZIP codes from Census Bureau lists published with the site.
+  if (/^\d{5}$/.test(t)) {
+    ZIPS = ZIPS || await getJSON("zips.json");
+    const z = ZIPS[t]; if (!z) return [];
+    let name = "ZIP " + t, state = "";
+    try { const r = (await getJSON("https://api.weather.gov/points/" + z[0] + "," + z[1])).properties.relativeLocation.properties; name = r.city + ", " + r.state + " " + t; state = r.state; } catch (e) {}
+    return [{ lat: z[0], lon: z[1], name, state }];
+  }
+  PLACES = PLACES || await fetch("places.json").then(r => r.json());
+  let q = t.toLowerCase(), st = "";
+  const comma = /^(.+?),\s*(.+)$/.exec(t), tail = /^(.+?)\s+([A-Za-z]{2})$/.exec(t);
+  if (comma) { const s = comma[2].trim(); st = STATES[s.toUpperCase()] ? s.toUpperCase() : stateCode(s.replace(/\b\w/g, c => c.toUpperCase())); if (st) q = comma[1].trim().toLowerCase(); }
+  const pick = (q, st) => PLACES.filter(p => (!st || p[1] === st) && p[0].toLowerCase().startsWith(q)).sort((x, y) => (y[0].toLowerCase() === q) - (x[0].toLowerCase() === q) || y[4] - x[4]).slice(0, 5);
+  let hits = pick(q, st);
+  if (!hits.length && !st && tail && STATES[tail[2].toUpperCase()]) hits = pick(tail[1].trim().toLowerCase(), tail[2].toUpperCase());
+  return hits.map(p => ({ lat: p[2], lon: p[3], name: p[0] + ", " + STATES[p[1]], state: p[1] }));
+}
 async function searchPlace(text) {
   if (!text.trim()) return;
   try {
-    const r = await getJSON("https://geocoding-api.open-meteo.com/v1/search?count=5&language=en&format=json&name=" + encodeURIComponent(text.trim()));
-    W.results = (r.results || []).map(x => ({ lat: x.latitude, lon: x.longitude, state: x.country_code === "US" ? stateCode(x.admin1) : "", name: x.name + (x.admin1 ? ", " + x.admin1 : "") + (x.country_code && x.country_code !== "US" ? ", " + x.country_code : "") }));
+    W.results = await findPlaces(text);
     W.msg = W.results.length ? "Pick a place:" : "No match. Try a town name or ZIP code.";
   } catch (e) { W.results = null; W.msg = "Search isn't responding. Try again in a minute."; }
   sideChanged();
@@ -293,13 +403,13 @@ function picker() {
   return box;
 }
 function stat(label, value, sub) { const s = el("div", "stat"); s.appendChild(el("span", "", label)); s.appendChild(el("b", "", value)); if (sub) s.appendChild(el("small", "", sub)); return s; }
-function windStats(c) { return [stat("Wind", num(c.wind_speed_10m) + " mph", "from the " + compass(c.wind_direction_10m)), stat("Gusts", num(c.wind_gusts_10m) + " mph")]; }
+function windStats(d) { return [stat("Wind", num(d.wind) + " mph", d.windDir != null ? "from the " + compass(d.windDir) : ""), stat("Gusts", num(d.gust) + " mph")]; }
 // Home shows summary cards; swap just those when location data arrives so the headlines and photos stay put.
-function sideChanged() { if (location.hash === "#water" || location.hash === "#local") render(); else { const old = $("sidecards"); if (old) old.replaceWith(sideCards()); } }
+function sideChanged() { if (["#water", "#local", "#weather"].includes(location.hash)) render(); else { const old = $("sidecards"); if (old) old.replaceWith(sideCards()); } }
 function sideCards() {
   const box = el("div", "col"); box.id = "sidecards";
-  if (!W.loc) { const c = card("Near you"); c.appendChild(el("p", "where", "Set your location for local news plus wind, waves, tides and fishing conditions.")); c.appendChild(picker()); box.appendChild(c); }
-  else { box.appendChild(waterCard()); box.appendChild(localCard()); }
+  if (!W.loc) { const c = card("Near you"); c.appendChild(el("p", "where", "Set your location for local news, weather, and wind, waves, tides and fishing conditions.")); c.appendChild(picker()); box.appendChild(c); }
+  else { box.appendChild(weatherCard()); box.appendChild(waterCard()); box.appendChild(localCard()); }
   return box;
 }
 
@@ -340,17 +450,74 @@ function renderLocal() {
   const note = localNote(); wrap.appendChild(note ? el("p", "note", note) : renderTiles(LOCAL.stories));
   return wrap;
 }
+// ---------- Weather: current conditions, hourly, the week ahead, alerts and radar ----------
+function weatherCard() {
+  const c = card("Weather", "weather");
+  c.appendChild(el("p", "where", W.loc.name));
+  if (W.state === "loading" || W.state === "idle") { c.appendChild(el("p", "where", "Loading weather…")); return c; }
+  if (W.state === "error") { c.appendChild(el("p", "where", W.err ? "Weather covers the United States only." : "Weather isn't available right now.")); return c; }
+  const d = W.data, s = el("div", "stats");
+  s.appendChild(stat("Now", num(d.temp) + "°F", d.sky));
+  s.appendChild(stat("High / low", num(d.hi) + "° / " + num(d.lo) + "°"));
+  s.appendChild(stat("Rain chance", num(d.rain) + "%", d.rainLabel));
+  s.appendChild(stat("Feels like", num(d.feels) + "°F"));
+  c.appendChild(s);
+  for (const a of d.alerts.slice(0, 1)) { const box = el("div", "alert"); box.appendChild(el("b", "", a.event || "Weather alert")); c.appendChild(box); }
+  return c;
+}
+function renderWeather() {
+  const wrap = el("div", "col");
+  const where = card(W.loc ? W.loc.name : "Where are you?");
+  where.appendChild(el("p", "where", W.loc ? "Change location:" : "Share your location or search for a town to see the forecast there."));
+  where.appendChild(picker()); wrap.appendChild(where);
+  if (!W.loc) return wrap;
+  if (W.state !== "ready") { wrap.appendChild(el("p", "note", W.state === "error" ? (W.err ? "Weather covers the United States only." : "Weather isn't available right now. Try again in a few minutes.") : "Loading weather…")); return wrap; }
+  const d = W.data, grid = el("div", "wgrid");
+  if (d.alerts.length) { const c = card("Active alerts"); c.classList.add("wide");
+    for (const a of d.alerts) { const b = el("div", "alert"); b.appendChild(el("b", "", a.event || "Alert")); if (a.headline) b.appendChild(el("span", "", a.headline)); if (a.instruction) b.appendChild(el("span", "", " " + String(a.instruction).replace(/\s+/g, " ").slice(0, 320))); c.appendChild(b); }
+    grid.appendChild(c); }
+
+  const now = card("Right now"), ns = el("div", "stats");
+  ns.appendChild(stat("Temperature", num(d.temp) + "°F", "feels like " + num(d.feels) + "°"));
+  ns.appendChild(stat("Sky", d.sky || "–", d.cloud != null ? num(d.cloud) + "% cloud cover" : ""));
+  ns.appendChild(stat("Humidity", num(d.humidity) + "%", "dew point " + num(d.dew) + "°"));
+  ns.appendChild(stat("Wind", num(d.wind) + " mph", d.windDir != null ? "from the " + compass(d.windDir) : ""));
+  ns.appendChild(stat("Gusts", num(d.gust) + " mph"));
+  ns.appendChild(stat("Pressure", d.pressureIn != null ? num(d.pressureIn, 2) + " in" : "–", d.trend));
+  if (d.visMi != null) ns.appendChild(stat("Visibility", num(Math.min(d.visMi, 10)) + (d.visMi >= 10 ? "+ mi" : " mi")));
+  if (d.uv != null) ns.appendChild(stat("UV index", num(d.uv), d.uv >= 8 ? "Very high" : d.uv >= 6 ? "High" : d.uv >= 3 ? "Moderate" : "Low"));
+  ns.appendChild(stat("Today", num(d.hi) + "° / " + num(d.lo) + "°", "high / low"));
+  now.appendChild(ns); grid.appendChild(now);
+
+  const sun = card("Sun and moon"), ss = el("div", "stats"), m = moon();
+  ss.appendChild(stat("Sunrise", d.sunrise)); ss.appendChild(stat("Sunset", d.sunset)); ss.appendChild(stat("Moon", m.name, m.lit + "% lit"));
+  sun.appendChild(ss); grid.appendChild(sun);
+
+  if (d.hourly.length) { const h = card("Next 24 hours"); h.classList.add("wide"); const strip = el("div", "hours"); strip.tabIndex = 0; strip.setAttribute("aria-label", "Hourly forecast, scroll sideways");
+    for (const x of d.hourly) { const o = el("div", "hour"); o.appendChild(el("span", "", x.label)); o.appendChild(el("b", "", num(x.temp) + "°")); o.appendChild(el("span", "sky", x.sky)); o.appendChild(el("span", "", x.rain != null ? num(x.rain) + "% rain" : "")); o.appendChild(el("span", "", isFinite(x.wind) ? num(x.wind) + " mph" : "")); strip.appendChild(o); }
+    h.appendChild(strip); grid.appendChild(h); }
+
+  const wk = card("The week ahead"), wl = el("div", "list");
+  for (const x of d.week) { const r = el("div"); r.appendChild(el("b", "", x.label)); r.appendChild(el("span", "", x.text)); wl.appendChild(r); }
+  wk.appendChild(wl); grid.appendChild(wk);
+
+  if (d.radar && /^[A-Z0-9]{4}$/.test(d.radar)) { const r = card("Radar"), a = link("radar", "https://radar.weather.gov/station/" + d.radar + "/standard"), img = new Image();
+    img.alt = "National Weather Service radar loop for the " + W.loc.name + " area"; img.loading = "lazy"; img.onerror = () => r.remove(); img.src = "https://radar.weather.gov/ridge/standard/" + d.radar + "_loop.gif";
+    a.appendChild(img); r.appendChild(a); r.appendChild(el("p", "where", "National Weather Service radar, station " + d.radar + ". Select the image for the full map.")); grid.appendChild(r); }
+  wrap.appendChild(grid); wrap.appendChild(el("p", "where", d.credit));
+  return wrap;
+}
 function waterCard() {
   const c = card("On the water", "water");
   c.appendChild(el("p", "where", W.loc.name));
   if (W.state === "loading" || W.state === "idle") { c.appendChild(el("p", "where", "Loading conditions…")); return c; }
-  if (W.state === "error") { c.appendChild(el("p", "where", "Conditions aren't available right now.")); return c; }
-  const d = W.data, cur = d.wx.current, s = el("div", "stats");
-  for (const x of windStats(cur)) s.appendChild(x);
-  if (d.sea) s.appendChild(stat("Waves", num(d.sea.wave_height, 1) + " ft", num(d.sea.wave_period) + " sec apart"));
-  else s.appendChild(stat("Pressure", num(cur.pressure_msl * 0.02953, 2) + " in"));
+  if (W.state === "error") { c.appendChild(el("p", "where", W.err || "Conditions aren't available right now.")); return c; }
+  const d = W.data, s = el("div", "stats");
+  for (const x of windStats(d)) s.appendChild(x);
+  if (d.sea) s.appendChild(stat("Waves", num(d.sea.wave, 1) + " ft", d.sea.period != null ? num(d.sea.period) + " sec apart" : ""));
+  else s.appendChild(stat("Pressure", num(d.pressureIn, 2) + " in", d.trend));
   if (d.tide) { const t = d.tide.list[0]; s.appendChild(stat("Next tide", (t.type === "H" ? "High " : "Low ") + hhmm(t.t), num(t.v, 1) + " ft")); }
-  else s.appendChild(stat("Air", num(cur.temperature_2m) + "°F", SKY[cur.weather_code] || ""));
+  else s.appendChild(stat("Air", num(d.temp) + "°F", d.sky));
   c.appendChild(s);
   for (const a of d.alerts.slice(0, 1)) { const box = el("div", "alert"); box.appendChild(el("b", "", a.event || "Weather alert")); c.appendChild(box); }
   return c;
@@ -361,58 +528,57 @@ function renderWater() {
   where.appendChild(el("p", "where", W.loc ? "Change location:" : "Share your location or search for a town to see wind, waves, tides and fishing conditions there."));
   where.appendChild(picker()); wrap.appendChild(where);
   if (!W.loc) return wrap;
-  if (W.state !== "ready") { wrap.appendChild(el("p", "note", W.state === "error" ? "Conditions aren't available right now. Try again in a few minutes." : "Loading conditions…")); return wrap; }
-  const d = W.data, cur = d.wx.current, day = d.wx.daily, grid = el("div", "wgrid");
+  if (W.state !== "ready") { wrap.appendChild(el("p", "note", W.state === "error" ? (W.err || "Conditions aren't available right now. Try again in a few minutes.") : "Loading conditions…")); return wrap; }
+  const d = W.data, grid = el("div", "wgrid"), dirOf = v => v != null ? "from the " + compass(v) : "";
   if (d.alerts.length) { const c = card("Active alerts"); for (const a of d.alerts) { const b = el("div", "alert"); b.appendChild(el("b", "", a.event || "Alert")); if (a.headline) b.appendChild(el("span", "", a.headline)); c.appendChild(b); } grid.appendChild(c); }
 
   const boat = card("Boating"), bs = el("div", "stats");
-  for (const x of windStats(cur)) bs.appendChild(x);
-  bs.appendChild(stat("Today's peak", num(day.wind_speed_10m_max[0]) + " mph", "gusts to " + num(day.wind_gusts_10m_max[0])));
-  if (d.sea) bs.appendChild(stat("Waves", num(d.sea.wave_height, 1) + " ft", "every " + num(d.sea.wave_period) + " sec"));
-  bs.appendChild(stat("Sky", SKY[cur.weather_code] || "–", num(cur.temperature_2m) + "°F"));
-  bs.appendChild(stat("Rain chance", num(day.precipitation_probability_max[0]) + "%", "today"));
+  for (const x of windStats(d)) bs.appendChild(x);
+  bs.appendChild(stat(d.peakLabel, num(d.windMax) + " mph", "gusts to " + num(d.gustMax)));
+  if (d.sea) bs.appendChild(stat("Waves", num(d.sea.wave, 1) + " ft", d.sea.period != null ? "every " + num(d.sea.period) + " sec" : ""));
+  bs.appendChild(stat("Sky", d.sky || "–", num(d.temp) + "°F"));
+  bs.appendChild(stat("Rain chance", num(d.rain) + "%", d.rainLabel));
   boat.appendChild(bs); grid.appendChild(boat);
 
   const surf = card("Surf");
   if (d.sea) { const ss = el("div", "stats");
-    ss.appendChild(stat("Wave height", num(d.sea.wave_height, 1) + " ft", "from the " + compass(d.sea.wave_direction)));
-    ss.appendChild(stat("Wave period", num(d.sea.wave_period) + " sec"));
-    ss.appendChild(stat("Swell", num(d.sea.swell_wave_height, 1) + " ft", "from the " + compass(d.sea.swell_wave_direction)));
-    ss.appendChild(stat("Swell period", num(d.sea.swell_wave_period) + " sec"));
-    if (d.sea.sea_surface_temperature != null) ss.appendChild(stat("Water", num(d.sea.sea_surface_temperature * 9 / 5 + 32) + "°F"));
-    ss.appendChild(stat("Wind", num(cur.wind_speed_10m) + " mph", "from the " + compass(cur.wind_direction_10m)));
+    ss.appendChild(stat("Wave height", num(d.sea.wave, 1) + " ft", dirOf(d.sea.dir)));
+    if (d.sea.period != null) ss.appendChild(stat("Wave period", num(d.sea.period) + " sec"));
+    if (d.sea.swell != null) ss.appendChild(stat("Swell", num(d.sea.swell, 1) + " ft", dirOf(d.sea.swellDir)));
+    if (d.sea.swellPeriod != null) ss.appendChild(stat("Swell period", num(d.sea.swellPeriod) + " sec"));
+    if (d.sea.waterF != null) ss.appendChild(stat("Water", num(d.sea.waterF) + "°F"));
+    ss.appendChild(stat("Wind", num(d.wind) + " mph", dirOf(d.windDir)));
     surf.appendChild(ss);
+    if (d.seaNote) surf.appendChild(el("p", "where", d.seaNote));
   } else surf.appendChild(el("p", "where", "No ocean within reach of " + W.loc.name + ", so there's no surf report. Wind and fishing conditions below cover lakes and rivers."));
   grid.appendChild(surf);
 
-  const fish = card("Fishing"), fs = el("div", "stats"), pr = d.wx.hourly && d.wx.hourly.pressure_msl || [], diff = pr.length > 1 ? pr[pr.length - 1] - pr[0] : 0, m = moon();
-  fs.appendChild(stat("Pressure", num(cur.pressure_msl * 0.02953, 2) + " in", diff > 1 ? "Rising" : diff < -1 ? "Falling" : "Steady"));
+  const fish = card("Fishing"), fs = el("div", "stats"), m = moon();
+  fs.appendChild(stat("Pressure", d.pressureIn != null ? num(d.pressureIn, 2) + " in" : "–", d.trend));
   fs.appendChild(stat("Moon", m.name, m.lit + "% lit"));
-  fs.appendChild(stat("Sunrise", hhmm(day.sunrise[0])));
-  fs.appendChild(stat("Sunset", hhmm(day.sunset[0])));
-  fs.appendChild(stat("Air", num(cur.temperature_2m) + "°F", "high " + num(day.temperature_2m_max[0]) + ", low " + num(day.temperature_2m_min[0])));
-  if (d.sea && d.sea.sea_surface_temperature != null) fs.appendChild(stat("Water", num(d.sea.sea_surface_temperature * 9 / 5 + 32) + "°F"));
+  fs.appendChild(stat("Sunrise", d.sunrise));
+  fs.appendChild(stat("Sunset", d.sunset));
+  fs.appendChild(stat("Air", num(d.temp) + "°F", "high " + num(d.hi) + ", low " + num(d.lo)));
+  if (d.sea && d.sea.waterF != null) fs.appendChild(stat("Water", num(d.sea.waterF) + "°F"));
   fish.appendChild(fs); grid.appendChild(fish);
 
   if (d.tide) { const t = card("Tides"); t.appendChild(el("p", "where", d.tide.name + " · " + d.tide.dist + " mi away")); const l = el("div", "list");
     for (const p of d.tide.list) { const r = el("div"); r.appendChild(el("b", "", p.type === "H" ? "High" : "Low")); r.appendChild(el("span", "", dayTime(p.t) + " · " + num(p.v, 1) + " ft")); l.appendChild(r); }
     t.appendChild(l); grid.appendChild(t); }
 
-  const out = card("Next three days"), ol = el("div", "list");
-  for (let i = 0; i < day.time.length; i++) { const r = el("div"), dt = clock(day.time[i] + "T12:00");
-    r.appendChild(el("b", "", i === 0 ? "Today" : dt.toLocaleDateString(undefined, { weekday: "long" })));
-    r.appendChild(el("span", "", (SKY[day.weather_code[i]] || "") + " · " + num(day.temperature_2m_max[i]) + "°/" + num(day.temperature_2m_min[i]) + "° · wind " + num(day.wind_speed_10m_max[i]) + ", gusts " + num(day.wind_gusts_10m_max[i]) + " mph · rain " + num(day.precipitation_probability_max[i]) + "%")); ol.appendChild(r); }
+  const out = card("Outlook"), ol = el("div", "list");
+  for (const x of d.days) { const r = el("div"); r.appendChild(el("b", "", x.label)); r.appendChild(el("span", "", x.text)); ol.appendChild(r); }
   out.appendChild(ol); grid.appendChild(out);
-  wrap.appendChild(grid); return wrap;
+  wrap.appendChild(grid); wrap.appendChild(el("p", "where", d.credit + " Check official marine forecasts before heading out."));
+  return wrap;
 }
-
 function renderTiles(stories) {
   if (!stories.length) return el("p", "note", "Nothing here right now.");
   const g = el("div", "tiles"); for (const s of stories) g.appendChild(tile(s)); return g;
 }
 function render() {
   if (!DATA) return;
-  const id = location.hash.slice(1), cur = id === "water" || id === "local" || topic(id) ? id : "home", q = filter.value.trim().toLowerCase();
+  const id = location.hash.slice(1), cur = ["water", "local", "weather"].includes(id) || topic(id) ? id : "home", q = filter.value.trim().toLowerCase();
   tabs.querySelectorAll("a").forEach(a => a.setAttribute("aria-current", !q && a.dataset.id === cur));
   view.textContent = "";
   const day = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
@@ -426,6 +592,8 @@ function render() {
     $("heading").textContent = "Your briefing"; $("sub").textContent = day + " · " + upd; view.appendChild(renderHome());
   } else if (cur === "local") {
     $("heading").textContent = "Local news"; $("sub").textContent = W.loc && STATES[W.loc.state] ? STATES[W.loc.state] + " outlets · stories naming " + W.loc.name.split(",")[0] + " come first" : "News from outlets in your state"; view.appendChild(renderLocal());
+  } else if (cur === "weather") {
+    $("heading").textContent = "Weather"; $("sub").textContent = W.loc ? "Forecast for " + W.loc.name : "Current conditions, hourly and weekly forecasts, alerts and radar for where you are"; view.appendChild(renderWeather());
   } else if (cur === "water") {
     $("heading").textContent = "On the water"; $("sub").textContent = W.loc ? "Conditions for " + W.loc.name : "Fishing, surfing and boating conditions for where you are"; view.appendChild(renderWater());
   } else {
@@ -437,7 +605,7 @@ window.addEventListener("hashchange", () => { filter.value = ""; render(); windo
 
 fetch("news.json", { cache: "no-store" }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => {
   DATA = d;
-  const list = [{ id: "home", title: "Home" }].concat(d.topics.filter(t => t.id !== "top")); list.splice(3, 0, { id: "local", title: "Local" }, { id: "water", title: "On the water" });
+  const list = [{ id: "home", title: "Home" }].concat(d.topics.filter(t => t.id !== "top")); list.splice(3, 0, { id: "local", title: "Local" }, { id: "weather", title: "Weather" }, { id: "water", title: "On the water" });
   for (const t of list) { const a = el("a", "", t.title); a.href = "#" + t.id; a.dataset.id = t.id; tabs.appendChild(a); }
   render(); loadWater(); loadLocal();
 }).catch(() => { view.textContent = ""; view.appendChild(el("p", "note", "Couldn't load the headlines. Refresh in a minute.")); });

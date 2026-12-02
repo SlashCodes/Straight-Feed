@@ -167,3 +167,19 @@ if (total < 20) { console.error('Too few stories; keeping the previous build.');
 await writeFile(new URL('./public/news.json', import.meta.url), JSON.stringify({ generated: now, topics }));
 await mkdir(new URL('./public/local/', import.meta.url), { recursive: true });
 for (const l of locals) await writeFile(new URL(`./public/local/${l.state}.json`, import.meta.url), JSON.stringify({ generated: now, state: l.state, stories: l.stories }));
+
+// NOAA buoy readings (public data) for the government-weather mode: waves and water temperature near the coast.
+try {
+  const txt = await get('https://www.ndbc.noaa.gov/data/latest_obs/latest_obs.txt', 20000);
+  const f = v => v === 'MM' || v === undefined || !isFinite(+v) ? null : +v;
+  const buoys = [];
+  for (const line of txt.split('\n')) {
+    if (!line || line[0] === '#') continue;
+    const c = line.trim().split(/\s+/);
+    const when = Date.UTC(+c[3], +c[4] - 1, +c[5], +c[6], +c[7]);
+    if (!(now - when < 6 * 36e5)) continue;
+    const row = [c[0], f(c[1]), f(c[2]), f(c[11]), f(c[12]), f(c[14]), f(c[18])];   // id, lat, lon, wave m, period s, wave dir, water C
+    if (row[1] != null && row[2] != null && (row[3] != null || row[6] != null)) buoys.push(row);
+  }
+  if (buoys.length > 50) { await writeFile(new URL('./public/buoys.json', import.meta.url), JSON.stringify(buoys)); console.log(`  buoys: ${buoys.length}`); }
+} catch (e) { console.log('Buoy readings unavailable: ' + e.message); }
