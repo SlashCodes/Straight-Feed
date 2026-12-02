@@ -1,7 +1,8 @@
 // Fetches the RSS feeds in feeds.json and writes public/news.json for the static page.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 
-const UA = 'Mozilla/5.0 (compatible; StraightFeed/1.0; RSS reader)';
+// Identify the reader honestly so outlets can see who is fetching and contact or block us.
+const UA = 'Mozilla/5.0 (compatible; ReelHeadlines/1.0; +https://reelheadlines.com)';
 const PER_TOPIC = 30;        // stories kept per topic
 const OG_LOOKUPS = 60;       // max article pages fetched to find a missing photo
 const cfg = JSON.parse(await readFile(new URL('./feeds.json', import.meta.url)));

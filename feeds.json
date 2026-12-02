@@ -45,7 +45,7 @@
     {"topic": "health", "source": "KFF Health News", "url": "https://kffhealthnews.org/feed/"},
     {"topic": "health", "source": "BBC News", "url": "https://feeds.bbci.co.uk/news/health/rss.xml"},
     {"topic": "health", "source": "NPR", "url": "https://feeds.npr.org/1128/rss.xml"},
-    {"topic": "sports", "source": "ESPN", "url": "https://www.espn.com/espn/rss/news"},
+    {"topic": "sports", "source": "CBS Sports", "url": "https://www.cbssports.com/rss/headlines/"},
     {"topic": "sports", "source": "BBC Sport", "url": "https://feeds.bbci.co.uk/sport/rss.xml"},
     {"topic": "sports", "source": "NPR", "url": "https://feeds.npr.org/1055/rss.xml"}
   ]
