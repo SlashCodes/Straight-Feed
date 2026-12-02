@@ -133,7 +133,22 @@ function freshest(items, maxAgeDays) {
 const topics = cfg.topics.map(t => ({ id: t.id, title: t.title, stories: arrange(freshest(byTopic.get(t.id), t.maxAgeDays)).slice(0, PER_TOPIC) }));
 
 // Local news: one file per state, loaded by the page for the reader's saved location.
-const localJobs = Object.entries(localCfg).flatMap(([state, list]) => list.map(([source, url]) => ({ state, source, url })));
+// The site refreshes every few minutes, but local outlets are only re-read every LOCAL_REFRESH_MIN minutes:
+// in between, the state files already published on the live site are carried forward unchanged.
+const SITE = process.env.SITE_URL || 'https://reelheadlines.com', LOCAL_REFRESH_MIN = 28;
+let carried = null;
+if (process.env.FULL !== '1') {
+  try {
+    const probe = JSON.parse(await get(`${SITE}/local/KS.json`, 8000));
+    if (now - probe.generated < LOCAL_REFRESH_MIN * 60e3) {
+      const got = new Map();
+      await pool(Object.keys(localCfg), 10, async st => { got.set(st, await get(`${SITE}/local/${st}.json`, 8000)); });
+      for (const txt of got.values()) JSON.parse(txt);
+      carried = got;
+    }
+  } catch (e) { carried = null; }
+}
+const localJobs = carried ? [] : Object.entries(localCfg).flatMap(([state, list]) => list.map(([source, url]) => ({ state, source, url })));
 const byState = new Map(Object.keys(localCfg).map(s => [s, []]));
 const fetched = new Map();   // some outlets serve two states; fetch each feed once
 await pool(localJobs, 10, async job => {
@@ -161,12 +176,13 @@ const total = topics.reduce((n, t) => n + t.stories.length, 0);
 const nFeeds = cfg.feeds.length + localJobs.length;
 console.log(`${total} stories, ${nFeeds - failed.length}/${nFeeds} feeds ok`);
 for (const t of topics) console.log(`  ${t.id}: ${t.stories.length} stories, ${t.stories.filter(s => s.i).length} with photo, ${t.stories.filter(s => s.rel?.length).length} multi-source`);
-console.log('  local: ' + locals.map(l => `${l.state} ${l.stories.length}`).join(', '));
+console.log(carried ? '  local: carried forward from the live site' : '  local: ' + locals.map(l => `${l.state} ${l.stories.length}`).join(', '));
 if (failed.length) console.log('Failed feeds:\n  ' + failed.join('\n  '));
 if (total < 20) { console.error('Too few stories; keeping the previous build.'); process.exit(1); }
 await writeFile(new URL('./public/news.json', import.meta.url), JSON.stringify({ generated: now, topics }));
 await mkdir(new URL('./public/local/', import.meta.url), { recursive: true });
-for (const l of locals) await writeFile(new URL(`./public/local/${l.state}.json`, import.meta.url), JSON.stringify({ generated: now, state: l.state, stories: l.stories }));
+if (carried) for (const [st, txt] of carried) await writeFile(new URL(`./public/local/${st}.json`, import.meta.url), txt);
+else for (const l of locals) await writeFile(new URL(`./public/local/${l.state}.json`, import.meta.url), JSON.stringify({ generated: now, state: l.state, stories: l.stories }));
 
 // NOAA buoy readings (public data) for the government-weather mode: waves and water temperature near the coast.
 try {

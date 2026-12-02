@@ -1,9 +1,10 @@
 name: Publish headlines
 on:
   schedule:
-    # Every 30 minutes. GitHub runs a schedule as the account that last committed this file,
-    # so that commit must come from the repository owner or the schedule never fires.
-    - cron: "11,41 * * * *"
+    # Every 5 minutes (GitHub often runs these late). National feeds are re-read on every run;
+    # local outlets about every 30 minutes (see build.mjs). GitHub runs a schedule as the account
+    # that last committed this file, so that commit must come from the repository owner.
+    - cron: "*/5 * * * *"
   push:
     branches: [main]
   workflow_dispatch:
