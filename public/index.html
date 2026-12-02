@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Straight Feed</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: sticky top bar + topic tabs; home = main column of story cards with a local-news sidebar; topic pages = photo card grid. */
+:root {
+  color-scheme: light;
+  --bg: #f3f5f8; --surface: #ffffff; --fg: #18202b; --muted: #5d6877; --line: #dde2ea;
+  --accent: #0b5cad; --hover: #eef3f9; --chip: #eaeef4;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; --bg: #14181e; --surface: #1e242d; --fg: #e7ecf3; --muted: #9aa6b6; --line: #2f3844; --accent: #8ab8f8; --hover: #252d38; --chip: #2a333f; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 var(--body); }
+a { color: inherit; text-decoration: none; }
+a:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 16px; }
+
+header { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; padding: 12px 0 6px; }
+.brand { font: 700 1.35rem var(--display); letter-spacing: -0.01em; }
+.brand span { color: var(--accent); }
+#filter { flex: 1 1 220px; min-width: 0; max-width: 520px; margin-left: auto; font: inherit; color: var(--fg); background: var(--chip); border: 1px solid transparent; border-radius: 999px; padding: 9px 18px; }
+nav { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+nav::-webkit-scrollbar { display: none; }
+nav a { flex: none; padding: 8px 12px 10px; color: var(--muted); font-weight: 500; font-size: 0.92rem; border-bottom: 3px solid transparent; white-space: nowrap; }
+nav a:hover { color: var(--fg); }
+nav a[aria-current="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+
+main { padding: 22px 0 48px; }
+.brief h1 { font: 600 1.75rem var(--display); margin: 0; }
+.brief p { margin: 2px 0 18px; color: var(--muted); font-size: 0.9rem; }
+.layout { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 940px) { .layout.home { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); } }
+.col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 4px 18px 8px; min-width: 0; }
+.card > h2 { font: 600 1.25rem var(--display); margin: 12px 0 10px; }
+.card > h2 a { color: var(--accent); }
+.card > h2 a:hover { text-decoration: underline; }
+.card > h2 a::after { content: " ›"; }
+
+.src { display: flex; align-items: center; gap: 7px; font-size: 0.78rem; font-weight: 600; color: var(--muted); }
+.src i { flex: none; width: 16px; height: 16px; border-radius: 4px; background: var(--chip); color: var(--fg); font: 700 0.6rem/16px var(--display); text-align: center; }
+.when { color: var(--muted); font-size: 0.78rem; }
+.ttl { font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+a:hover > .ttl, a:hover .ttl, a.ttl:hover { text-decoration: underline; }
+.desc { color: var(--muted); font-size: 0.88rem; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ph { background: var(--chip); border-radius: 10px; overflow: hidden; flex: none; }
+.ph img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+/* A story covered by several outlets: lead with photo on the left, other outlets' headlines on the right. */
+.cluster { border-top: 1px solid var(--line); padding: 14px 0 16px; }
+.cluster > .ttl { display: block; font: 500 1.3rem/1.25 var(--display); color: var(--accent); margin-bottom: 12px; text-wrap: balance; }
+.cluster .split { display: grid; gap: 16px 24px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 620px) { .cluster .split { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); } }
+.lead { display: flex; flex-direction: column; gap: 6px; }
+.lead .ph { aspect-ratio: 16 / 9.6; margin-bottom: 4px; }
+.lead .ttl { font-size: 1.08rem; }
+.takes { display: flex; flex-direction: column; gap: 14px; }
+.takes a { display: flex; flex-direction: column; gap: 3px; }
+
+/* A single-outlet story: text on the left, photo on the right. */
+.row { display: flex; gap: 16px; border-top: 1px solid var(--line); padding: 14px 0; }
+.row .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.row .ttl { font-size: 1.05rem; }
+.row .ph { width: 132px; height: 92px; }
+.side .row .ph { width: 76px; height: 76px; }
+.side .row .ttl { font-size: 0.97rem; }
+.side .desc { -webkit-line-clamp: 2; }
+.card > :nth-child(2) { border-top: 1px solid var(--line); }
+
+.links { display: flex; flex-direction: column; }
+.links a { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.links a:hover b { text-decoration: underline; }
+.links b { font-weight: 600; }
+.links span { color: var(--muted); font-size: 0.82rem; text-align: right; }
+
+/* Topic page: photo cards. */
+.tiles { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+.tile .ph { border-radius: 0; aspect-ratio: 16 / 9; }
+.tile .body { padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.tile .ttl { font-size: 1.05rem; }
+.tile .more { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; }
+.tile .more a:hover { text-decoration: underline; }
+.tile .more b { color: var(--muted); font-weight: 600; }
+.note { color: var(--muted); padding: 30px 0; }
+footer { color: var(--muted); font-size: 0.82rem; margin-top: 28px; max-width: 70ch; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="bar">
+      <a class="brand" href="#home">Straight<span>Feed</span></a>
+      <input id="filter" type="search" placeholder="Search today's headlines" aria-label="Search today's headlines">
+    </div>
+    <nav id="tabs" aria-label="Topics"></nav>
+  </div>
+</header>
+<div class="wrap">
+  <main>
+    <div class="brief"><h1 id="heading">Your briefing</h1><p id="sub"></p></div>
+    <div id="view"><p class="note">Loading headlines…</p></div>
+    <footer>Headlines, summaries and photos come straight from each outlet's public feed and link to the original story. Stories several outlets are covering are grouped so you can compare how each one words it. No outlet is free of bias.</footer>
+  </main>
+</div>
+<script>
+const LINKS = [
+  ["AP News", "Wire service", "https://apnews.com/"],
+  ["Reuters", "Wire service", "https://www.reuters.com/"],
+  ["AllSides", "Left, center, right side by side", "https://www.allsides.com/unbiased-balanced-news"],
+  ["Ground News", "Bias and ownership per story", "https://ground.news/"],
+  ["Tangle", "Both sides of one issue a day", "https://www.readtangle.com/"],
+  ["C-SPAN", "Unedited hearings and floor video", "https://www.c-span.org/"],
+  ["FactCheck.org", "Fact-check", "https://www.factcheck.org/"]
+];
+const HOME_SECTIONS = ["us", "world", "politics", "business", "tech", "science", "health", "sports"];
+let DATA = null;
+const $ = id => document.getElementById(id);
+const view = $("view"), tabs = $("tabs"), filter = $("filter");
+
+function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+function link(cls, href) { const a = el("a", cls); if (/^https:\/\//.test(href)) a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; return a; }
+function ago(ts) {
+  if (!ts) return "";
+  const m = Math.max(1, Math.round((Date.now() - ts) / 60000));
+  if (m < 60) return m + (m === 1 ? " minute ago" : " minutes ago");
+  const h = Math.round(m / 60); if (h < 24) return h + (h === 1 ? " hour ago" : " hours ago");
+  const d = Math.round(h / 24); return d === 1 ? "Yesterday" : d + " days ago";
+}
+function src(name) { const s = el("span", "src"); s.appendChild(el("i", "", name.replace(/^The /, "")[0])); s.appendChild(document.createTextNode(name)); return s; }
+function photo(url, title) {
+  if (!url || !/^https:\/\//.test(url)) return null;
+  const box = el("span", "ph"), img = new Image();
+  img.loading = "lazy"; img.decoding = "async"; img.referrerPolicy = "no-referrer"; img.alt = "";
+  img.onerror = () => box.remove(); img.src = url; box.appendChild(img); return box;
+}
+
+function cluster(s) {
+  const box = el("article", "cluster");
+  const head = link("ttl", s.l); head.textContent = s.t; box.appendChild(head);
+  const split = el("div", "split");
+  const lead = link("lead", s.l); const p = photo(s.i); if (p) lead.appendChild(p);
+  lead.appendChild(src(s.s)); if (s.d) lead.appendChild(el("span", "desc", s.d)); lead.appendChild(el("span", "when", ago(s.ts)));
+  split.appendChild(lead);
+  const takes = el("div", "takes");
+  for (const r of s.rel) { const a = link("", r.l); a.appendChild(src(r.s)); a.appendChild(el("span", "ttl", r.t)); a.appendChild(el("span", "when", ago(r.ts))); takes.appendChild(a); }
+  split.appendChild(takes); box.appendChild(split); return box;
+}
+function row(s) {
+  const a = link("row", s.l), txt = el("span", "txt");
+  txt.appendChild(src(s.s)); txt.appendChild(el("span", "ttl", s.t));
+  if (s.d) txt.appendChild(el("span", "desc", s.d));
+  txt.appendChild(el("span", "when", ago(s.ts) + (s.rel && s.rel.length ? " · also " + s.rel.map(r => r.s).join(", ") : "")));
+  a.appendChild(txt); const p = photo(s.i); if (p) a.appendChild(p); return a;
+}
+function tile(s) {
+  const box = el("article", "tile");
+  const p = photo(s.i); if (p) { const a = link("", s.l); a.appendChild(p); a.tabIndex = -1; box.appendChild(a); }
+  const body = el("div", "body"); body.appendChild(src(s.s));
+  const t = link("ttl", s.l); t.textContent = s.t; body.appendChild(t);
+  if (s.d) body.appendChild(el("span", "desc", s.d));
+  body.appendChild(el("span", "when", ago(s.ts)));
+  if (s.rel && s.rel.length) { const more = el("div", "more"); for (const r of s.rel) { const a = link("", r.l); a.appendChild(el("b", "", r.s + ": ")); a.appendChild(document.createTextNode(r.t)); more.appendChild(a); } body.appendChild(more); }
+  box.appendChild(body); return box;
+}
+function card(title, hash) { const c = el("section", "card"), h = el("h2"); if (hash) { const a = el("a", "", title); a.href = "#" + hash; h.appendChild(a); } else h.textContent = title; c.appendChild(h); return c; }
+const topic = id => DATA.topics.find(t => t.id === id);
+
+function renderHome() {
+  const used = new Set(), take = (id, n) => { const out = []; for (const s of (topic(id) || { stories: [] }).stories) { if (out.length >= n) break; if (used.has(s.t)) continue; used.add(s.t); out.push(s); } return out; };
+  const layout = el("div", "layout home"), main = el("div", "col"), side = el("aside", "col side");
+  const top = card("Top stories", "top");
+  for (const s of take("top", 7)) top.appendChild(s.rel && s.rel.length ? cluster(s) : row(s));
+  main.appendChild(top);
+  const local = card("Local news", "local"); for (const s of take("local", 6)) local.appendChild(row(s)); side.appendChild(local);
+  const more = card("Check the coverage"), list = el("div", "links");
+  for (const [n, k, u] of LINKS) { const a = link("", u); a.appendChild(el("b", "", n)); a.appendChild(el("span", "", k)); list.appendChild(a); }
+  more.appendChild(list); side.appendChild(more);
+  for (const id of HOME_SECTIONS) { const t = topic(id); if (!t) continue; const items = take(id, 4); if (!items.length) continue; const c = card(t.title, id); for (const s of items) c.appendChild(row(s)); main.appendChild(c); }
+  layout.appendChild(main); layout.appendChild(side); return layout;
+}
+function renderTiles(stories) {
+  if (!stories.length) return el("p", "note", "Nothing here right now.");
+  const g = el("div", "tiles"); for (const s of stories) g.appendChild(tile(s)); return g;
+}
+function render() {
+  if (!DATA) return;
+  const id = location.hash.slice(1), cur = topic(id) ? id : "home", q = filter.value.trim().toLowerCase();
+  tabs.querySelectorAll("a").forEach(a => a.setAttribute("aria-current", !q && a.dataset.id === cur));
+  view.textContent = "";
+  const day = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  const upd = "Updated " + ago(DATA.generated).toLowerCase();
+  if (q) {
+    const seen = new Set(), hits = [];
+    for (const t of DATA.topics) for (const s of t.stories) if (!seen.has(s.l) && (s.t + " " + s.d + " " + s.s).toLowerCase().includes(q)) { seen.add(s.l); hits.push(s); }
+    $("heading").textContent = "Search results"; $("sub").textContent = hits.length + (hits.length === 1 ? " story" : " stories") + " matching “" + filter.value.trim() + "”";
+    view.appendChild(renderTiles(hits.sort((a, b) => b.ts - a.ts)));
+  } else if (cur === "home") {
+    $("heading").textContent = "Your briefing"; $("sub").textContent = day + " · " + upd; view.appendChild(renderHome());
+  } else {
+    $("heading").textContent = topic(cur).title; $("sub").textContent = day + " · " + upd; view.appendChild(renderTiles(topic(cur).stories));
+  }
+}
+filter.addEventListener("input", render);
+window.addEventListener("hashchange", () => { filter.value = ""; render(); window.scrollTo(0, 0); });
+
+fetch("news.json", { cache: "no-store" }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => {
+  DATA = d;
+  for (const t of [{ id: "home", title: "Home" }].concat(d.topics.filter(t => t.id !== "top"))) { const a = el("a", "", t.title); a.href = "#" + t.id; a.dataset.id = t.id; tabs.appendChild(a); }
+  render();
+}).catch(() => { view.textContent = ""; view.appendChild(el("p", "note", "Couldn't load the headlines. Refresh in a minute.")); });
+</script>
+</body>
+</html>

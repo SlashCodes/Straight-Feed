@@ -1,0 +1,147 @@
+// Fetches the RSS feeds in feeds.json and writes public/news.json for the static page.
+import { readFile, writeFile } from 'node:fs/promises';
+
+const UA = 'Mozilla/5.0 (compatible; StraightFeed/1.0; RSS reader)';
+const PER_TOPIC = 30;        // stories kept per topic
+const OG_LOOKUPS = 60;       // max article pages fetched to find a missing photo
+const cfg = JSON.parse(await readFile(new URL('./feeds.json', import.meta.url)));
+
+const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', mdash: '—', ndash: '–', hellip: '…' };
+const decode = s => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+  if (e[0] === '#') { const n = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : ''; }
+  return NAMED[e.toLowerCase()] ?? m;
+});
+const uncdata = s => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+const tag = (b, name) => { const m = b.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, 'i')); return m ? uncdata(m[1]).trim() : ''; };
+const text = html => decode(decode(html).replace(/<(script|style|figcaption)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+const attr = (el, name) => { const m = el.match(new RegExp(`\\s${name}=["']([^"']+)["']`, 'i')); return m ? decode(m[1]) : ''; };
+const httpsUrl = u => { u = (u || '').trim().replace(/^http:\/\//i, 'https://'); return /^https:\/\/[^\s"'<>]+$/.test(u) ? u : ''; };
+const goodImg = u => u && !/pixel|tracking|feedburner|gravatar|\.svg(\?|$)|1x1/i.test(u) ? u : '';
+
+function clip(s, n = 190) {
+  if (s.length <= n) return s;
+  const cut = s.slice(0, n); const i = cut.lastIndexOf(' ');
+  return cut.slice(0, i > 80 ? i : n).replace(/[\s,;:.\-–—]+$/, '') + '…';
+}
+
+function findImage(b, html) {
+  const cands = [];
+  for (const el of b.match(/<media:thumbnail[^>]*>/gi) || []) cands.push(attr(el, 'url'));
+  for (const el of b.match(/<media:content[^>]*>/gi) || []) if (!/medium=["'](video|audio)|type=["'](video|audio)/i.test(el)) cands.push(attr(el, 'url'));
+  for (const el of b.match(/<enclosure[^>]*>/gi) || []) if (/type=["']image\//i.test(el)) cands.push(attr(el, 'url'));
+  for (const el of html.match(/<img[^>]*>/gi) || []) if (!/width=["']1["']/i.test(el)) cands.push(attr(el, 'src'));
+  for (const c of cands) { const u = goodImg(httpsUrl(c)); if (u) return u.replace(/(ichef\.bbci\.co\.uk\/ace\/standard\/)\d+\//, '$1800/'); }
+  return '';
+}
+
+function parse(xml, feed) {
+  const out = [];
+  for (const b of xml.match(/<(item|entry)[\s>][\s\S]*?<\/\1>/g) || []) {
+    let link = tag(b, 'link');
+    if (!link) { const links = b.match(/<link[^>]*>/gi) || []; const alt = links.find(l => /rel=["']alternate["']/i.test(l)) || links.find(l => !/rel=/i.test(l)) || links[0]; link = alt ? attr(alt, 'href') : ''; }
+    link = httpsUrl(decode(link));
+    const title = text(tag(b, 'title'));
+    if (!link || !title) continue;
+    const rawDesc = tag(b, 'description') || tag(b, 'summary');
+    const rawBody = tag(b, 'content:encoded') || tag(b, 'content');
+    const html = decode(rawDesc + ' ' + rawBody);
+    let desc = text(rawDesc) || text(rawBody);
+    desc = desc.replace(/\s*(The post .* appeared first on .*|Read more\W*|Continue reading\W*|\[…\]|\[\.\.\.\])\s*$/i, '').trim();
+    if (desc.toLowerCase() === title.toLowerCase() || /\{beacon\}|^Presented by /i.test(desc)) desc = '';
+    const ts = Date.parse(tag(b, 'pubDate') || tag(b, 'published') || tag(b, 'updated') || tag(b, 'dc:date')) || 0;
+    out.push({ t: title, l: link, s: feed.source, d: clip(desc), i: findImage(b, html), ts });
+  }
+  return out;
+}
+
+async function get(url, ms = 15000, maxBytes = 3e6) {
+  const res = await fetch(url, { headers: { 'user-agent': UA, accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, text/html, */*' }, signal: AbortSignal.timeout(ms), redirect: 'follow' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const reader = res.body.getReader(); const chunks = []; let n = 0;
+  while (n < maxBytes) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); n += value.length; }
+  reader.cancel().catch(() => {});
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function pool(items, size, fn) {
+  let i = 0;
+  await Promise.all(Array.from({ length: size }, async () => { while (i < items.length) { const it = items[i++]; await fn(it); } }));
+}
+
+const STOP = new Set('about after again against also amid among says said with from that this what when where which while will would could should have has had been being were their there they them than then into over under more most some such only just your here news live update updates watch video first year years week day days new how why who are was his her its for the and but not you our out off can may one two'.split(' '));
+const tokens = t => new Set(t.toLowerCase().replace(/[’']s\b/g, '').replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter(w => w.length > 2 && !STOP.has(w)));
+
+function arrange(items) {
+  // Group different outlets' takes on the same story, the way a news aggregator clusters coverage.
+  // Words that show up in many headlines of a topic ("kansas", "trump") say little about which story it is.
+  const freq = new Map();
+  for (const it of items) for (const w of tokens(it.t)) freq.set(w, (freq.get(w) || 0) + 1);
+  const common = Math.max(4, items.length * 0.06);
+  const clusters = [];
+  for (const it of items) {
+    const tk = new Set([...tokens(it.t)].filter(w => freq.get(w) <= common));
+    let home = null;
+    for (const c of clusters) {
+      if (c.sources.has(it.s)) continue;
+      let shared = 0; for (const w of tk) if (c.tk.has(w)) shared++;
+      if (shared >= 3 && shared / Math.min(tk.size, c.tk.size) >= 0.5) { home = c; break; }
+    }
+    if (home) { home.items.push(it); home.sources.add(it.s); }
+    else clusters.push({ tk, items: [it], sources: new Set([it.s]) });
+  }
+  const multi = clusters.filter(c => c.items.length > 1).sort((a, b) => b.items.length - a.items.length || b.items[0].ts - a.items[0].ts);
+  // Singles: rotate through outlets so no one source fills the page.
+  const bySource = new Map();
+  for (const c of clusters) if (c.items.length === 1) { const it = c.items[0]; if (!bySource.has(it.s)) bySource.set(it.s, []); bySource.get(it.s).push(it); }
+  const singles = [];
+  for (let r = 0; singles.length < items.length; r++) {
+    const round = [...bySource.values()].map(a => a[r]).filter(Boolean).sort((a, b) => b.ts - a.ts);
+    if (!round.length) break; singles.push(...round);
+  }
+  const stories = multi.map(c => {
+    const lead = c.items.find(x => x.i) || c.items[0];
+    return { ...lead, rel: c.items.filter(x => x !== lead).slice(0, 4).map(({ t, l, s, ts }) => ({ t, l, s, ts })) };
+  });
+  // Lead with shared stories, but mix singles in after the first few.
+  return [...stories.slice(0, 3), ...singles.slice(0, 2), ...stories.slice(3), ...singles.slice(2)];
+}
+
+const now = Date.now();
+const byTopic = new Map(cfg.topics.map(t => [t.id, []]));
+const failed = [];
+await pool(cfg.feeds, 8, async feed => {
+  try {
+    const items = parse(await get(feed.url), feed);
+    if (!items.length) throw new Error('no items');
+    byTopic.get(feed.topic).push(...items);
+  } catch (e) { failed.push(`${feed.source} (${feed.topic}): ${e.message}`); }
+});
+
+const topics = cfg.topics.map(t => {
+  const seen = new Set(); const fresh = [];
+  for (const it of byTopic.get(t.id).sort((a, b) => b.ts - a.ts)) {
+    const key = it.t.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    if (seen.has(it.l) || seen.has(key)) continue;
+    if (it.ts && (now - it.ts > t.maxAgeDays * 864e5 || it.ts - now > 36e5)) continue;
+    seen.add(it.l); seen.add(key); fresh.push(it);
+  }
+  return { id: t.id, title: t.title, stories: arrange(fresh).slice(0, PER_TOPIC) };
+});
+
+// Photos: when a feed gives none, read the article's own share image.
+const need = topics.flatMap(t => t.stories.slice(0, 12)).filter(s => !s.i).slice(0, OG_LOOKUPS);
+await pool(need, 8, async s => {
+  try {
+    const head = await get(s.l, 8000, 250000);
+    const m = head.match(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)(?::secure_url)?["'][^>]*>/i);
+    const u = m && goodImg(httpsUrl(attr(m[0], 'content')));
+    if (u) s.i = u;
+  } catch {}
+});
+
+const total = topics.reduce((n, t) => n + t.stories.length, 0);
+console.log(`${total} stories, ${cfg.feeds.length - failed.length}/${cfg.feeds.length} feeds ok`);
+for (const t of topics) console.log(`  ${t.id}: ${t.stories.length} stories, ${t.stories.filter(s => s.i).length} with photo, ${t.stories.filter(s => s.rel?.length).length} multi-source`);
+if (failed.length) console.log('Failed feeds:\n  ' + failed.join('\n  '));
+if (total < 20) { console.error('Too few stories; keeping the previous build.'); process.exit(1); }
+await writeFile(new URL('./public/news.json', import.meta.url), JSON.stringify({ generated: now, topics }));
